@@ -264,6 +264,12 @@
 					<excludes>
 						<exclude>tech/greenfield/vertx/irked/example/*</exclude>
 					</excludes>
+					<archive>
+						<manifest>
+							<!-- Add useful fields that the MCP service can expose as the implementation details -->
+							<addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+						</manifest>
+					</archive>
 				</configuration>
 			</plugin>
 			<plugin>

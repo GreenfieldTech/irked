@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <faceted-project>
-  <runtime name="java-11-openjdk-amd64"/>
+  <runtime name="java-17-temurin-jdk"/>
   <installed facet="java" version="11"/>
 </faceted-project>
