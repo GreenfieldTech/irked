@@ -37,6 +37,7 @@ public class RouteConfigurationMethod extends RouteConfiguration {
 	private final Method method;
 	private final Parameter[] params;
 	private final Map<String, Function<Request, Object>> paramResolvers = new HashMap<>();
+	private final Map<String, Class<?>> pathParamTypes = new HashMap<>();
 
 	public RouteConfigurationMethod(Controller impl, Router router, Method m) throws InvalidRouteConfiguration {
 		super(impl, router, m.getAnnotations());
@@ -136,7 +137,13 @@ public class RouteConfigurationMethod extends RouteConfiguration {
 		else
 			return String.format("Type '%1$s' (for parameter '%2$s') is not supported", p.getType(), p.getName());
 		paramResolvers.put(p.getName(), resolver);
+		pathParamTypes.put(name, p.getType());
 		return null;
+	}
+
+	@Override
+	Map<String, Class<?>> getPathParameterTypes() {
+		return pathParamTypes;
 	}
 	
 	private boolean isWebSocketHandler() throws InvalidRouteConfiguration {

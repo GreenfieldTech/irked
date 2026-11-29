@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import java.util.stream.Collectors;
 
 import io.vertx.core.Handler;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Route;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.TimeoutHandler;
@@ -161,6 +162,27 @@ public abstract class RouteConfiguration {
 		return getAnnotation(Order.class).length > 0;
 	}
 
+	/**
+	 * @return the route's MCP tool specification, or null if the route is not exposed as an MCP tool
+	 */
+	MCPTool getMCPTool() {
+		MCPTool[] specs = getAnnotation(MCPTool.class);
+		return specs.length > 0 ? specs[0] : null;
+	}
+
+	/**
+	 * Java types of the route's path parameters, for handlers that receive them as typed parameters
+	 * @return path parameter types, by parameter name
+	 */
+	Map<String, Class<?>> getPathParameterTypes() {
+		return Collections.emptyMap();
+	}
+
+	// HTTP methods of the routing annotations that can be exposed as MCP tools
+	private static final Map<Class<? extends Annotation>, HttpMethod> mcpToolMethods = Map.of(
+			Get.class, HttpMethod.GET, Post.class, HttpMethod.POST, Put.class, HttpMethod.PUT,
+			Patch.class, HttpMethod.PATCH, Delete.class, HttpMethod.DELETE);
+
 	Timeout trygetTimeout() {
 		Timeout[] ts = getAnnotation(Timeout.class);
 		return ts.length > 0 ? ts[0] : null;
@@ -205,6 +227,11 @@ public abstract class RouteConfiguration {
 			routes.add(r);
 			out.add(r);
 		}
+		HttpMethod mcpMethod = mcpToolMethods.get(anot);
+		if (mcpMethod != null && getMCPTool() != null)
+			for (String path : pathsForAnnotation(prefix, anot).collect(Collectors.toList()))
+				if (!path.contains("*")) // wildcard paths can't be called as tools
+					router.getMCPService().register(this, mcpMethod, path);
 		return out;
 	}
 
@@ -253,6 +280,7 @@ public abstract class RouteConfiguration {
 
 	void remove() {
 		routes.forEach(Route::remove);
+		router.getMCPService().unregister(this);
 	}
 
 	/**

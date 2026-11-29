@@ -29,10 +29,43 @@ public class Router implements io.vertx.ext.web.Router {
 	private io.vertx.ext.web.Router router;
 
 	private Set<Route> routePaths = new HashSet<>(); // used for debugging only
+	private final MCPService mcpService;
 
 	public Router(Vertx vertx) {
 		this.vertx = vertx;
 		this.router = io.vertx.ext.web.Router.router(this.vertx);
+		this.mcpService = new MCPService(this);
+	}
+
+	/**
+	 * Enable the MCP (Model Context Protocol) service, which exposes the routes annotated with
+	 * {@link tech.greenfield.vertx.irked.annotations.MCPTool} as MCP tools, on the specified path, using the MCP
+	 * Streamable HTTP transport. Set to {@code null} to disable the service.
+	 *
+	 * The MCP endpoint is added to the router when this method is called, after any routes configured before then -
+	 * so (for example) authentication middleware that was configured first will also handle requests to the MCP
+	 * endpoint. Tools can be added to the service before or after it is enabled.
+	 * @param path path of the MCP endpoint, e.g. "/mcp", or null to disable the MCP service
+	 * @return this router, for fluent configuration
+	 */
+	public Router setMCPPath(String path) {
+		mcpService.setPath(path);
+		return this;
+	}
+
+	/**
+	 * @return path of the MCP endpoint, or null if the MCP service is not enabled
+	 */
+	public String getMCPPath() {
+		return mcpService.getPath();
+	}
+
+	/**
+	 * Access the MCP service, to configure it or to list its tools
+	 * @return the router's MCP service
+	 */
+	public MCPService getMCPService() {
+		return mcpService;
 	}
 
 	public Router with(Controller api) throws InvalidRouteConfiguration {
@@ -116,6 +149,9 @@ public class Router implements io.vertx.ext.web.Router {
 			prefix = prefix.substring(0, prefix.length() - 1);
 
 		for (RouteConfiguration f : api.getRoutes(this)) {
+			if (f.getMCPTool() != null && (f.isController() || f.isFailHandler()))
+				throw new InvalidRouteConfiguration("@MCPTool on " + f + " is only supported on request handlers");
+			int mcpTools = mcpService.countTools(f);
 			tryConfigureRoute(router::route, prefix, f, Endpoint.class, requestWrapper);
 			tryConfigureRoute(router::post, prefix, f, Post.class, requestWrapper);
 			tryConfigureRoute(router::get, prefix, f, Get.class, requestWrapper);
@@ -126,6 +162,9 @@ public class Router implements io.vertx.ext.web.Router {
 			tryConfigureRoute(router::options, prefix, f, Options.class, requestWrapper);
 			tryConfigureRoute(router::connect, prefix, f, Connect.class, requestWrapper);
 			tryConfigureRoute(router::get, prefix, f, WebSocket.class, requestWrapper);
+			if (f.getMCPTool() != null && mcpService.countTools(f) == mcpTools)
+				throw new InvalidRouteConfiguration("@MCPTool on " + f + " requires a @Get, @Post, @Put, @Patch or @Delete " +
+						"route annotation with a path that is not a wildcard");
 		}
 	}
 

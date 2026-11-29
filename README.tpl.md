@@ -788,6 +788,77 @@ private handleErrors(ServerWebSocket ws, Throwable error) {
 }
 ```
 
+### MCP (Model Context Protocol) Tools
+
+Irked can expose HTTP endpoints as tools of an [MCP](https://modelcontextprotocol.io) server, so that AI agents and
+other MCP clients can discover and call them. Mark the routes to expose with `@MCPTool`, and enable the MCP service
+on a path using `Router.setMCPPath()`. For services that do not use the MCP support, there's virtually no
+additional configuration-time overhead and zero runtime overhead.
+
+```java
+package com.example.api;
+
+import tech.greenfield.vertx.irked.*;
+import tech.greenfield.vertx.irked.annotations.*;
+import tech.greenfield.vertx.irked.annotations.MCPTool.*;
+
+class UsersAPI extends Controller {
+
+	@Endpoint("/*")
+	BodyHandler bodyHandler = BodyHandler.create();
+
+	@Get("/users/:id")
+	@MCPTool(description = "Get a user by their ID", params = {
+		@Param(name = "id", in = In.PATH, description = "The user ID"),
+		@Param(name = "details", type = "boolean", description = "Include the user's account details")
+	})
+	JsonObject getUser(Request r, @Name("id") Integer id) {
+		return users.get(id, Boolean.parseBoolean(r.request().getParam("details")));
+	}
+
+	@Post("/users")
+	@MCPTool(name = "create_user", description = "Create a new user",
+		body = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}")
+	Future<JsonObject> createUser(Request r) {
+		return users.create(r.body().asJsonObject());
+	}
+}
+```
+
+```java
+Router router = Irked.router(vertx).configure(new UsersAPI()).setMCPPath("/mcp");
+router.getMCPService().setServerInfo("users-service", "1.0.0"); // optional
+vertx.createHttpServer().requestHandler(router).listen(8080);
+```
+
+Each concrete path of an `@MCPTool` route (which must also have a `@Get`, `@Post`, `@Put`, `@Patch` or `@Delete`
+annotation with a non-wildcard path) becomes a tool:
+
+**Name**: set with `name`, or generated from the method and path - e.g. `get_users_id` for `GET /users/:id`. If the
+  controller is mounted on several paths, each path gets its own tool, with the method and path appended to the name.
+
+**Arguments**: every path parameter is a required argument - typed according to the method handler's parameter
+  type, when there is one. `params` describes path parameters (with `In.PATH`), query string parameters (with `In.QUERY`, the default)
+  and header (`In.HEADER`) arguments. `POST`, `PUT` and `PATCH` routes also take a `body` argument that is sent as the JSON
+  request body; use `body` to set its JSON schema (otherwise it is an optional JSON object).
+
+**Note**: GET tools are marked as read only, and PUT and DELETE tools as destructive and idempotent.
+
+A tool call is dispatched to the router as an in-memory HTTP request - it does not go through the network or the HTTP
+server. The request has the method, URI and body described by the tool arguments, the MCP request's headers (such as
+`Authorization` and cookies) with an added `X-Irked-MCP-Tool` header with the tool name, and the MCP request's
+connection details (such as the client address). The router handles it like any other request, with all the routes
+that match it - so authentication and other middleware, handlers that call `next()` to delegate to a shared handler,
+`@OnFail` handlers and `@Timeout`s all apply to tool calls just as they do to normal HTTP requests. The response is
+the tool result - with JSON responses also provided as structured content - and responses with an error status (4xx
+or 5xx) are reported to the model as tool errors. Each tool call has its own routing context, so context data that
+middleware stored while handling the MCP request is not available to the tool call.
+
+The MCP service implements the MCP Streamable HTTP transport, for protocol version 2026-07-28 as well as for clients of
+the earlier versions that start with an `initialize` handshake (2025-03-26 to 2025-11-25). It is stateless and answers
+each request with a single JSON response. Requests from web pages are only accepted from the endpoint's own origin,
+unless other origins are allowed with `getMCPService().setAllowedOrigins()`.
+
 ### Tips
 
 #### Mounting Middle-Ware
