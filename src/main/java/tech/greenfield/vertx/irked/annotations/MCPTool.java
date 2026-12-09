@@ -26,7 +26,8 @@ import java.lang.annotation.Target;
  * a typed method parameter get the matching JSON type (e.g. "integer" for an {@code Integer} parameter).</li>
  * <li>{@link #params()} can describe the path parameters, and add query string and header arguments.</li>
  * <li>Routes for methods that have a request body (POST, PUT and PATCH) get a {@code body} argument, which is sent as
- * the JSON request body. Its JSON schema can be set using {@link #body()}.</li>
+ * the JSON request body. Its JSON schema can be set using {@link #body()}, or generated from a Java type set using
+ * {@link #bodyType()}.</li>
  * </ul>
  *
  * @author odeda
@@ -68,6 +69,21 @@ public @interface MCPTool {
 	 * @return JSON schema of the request body
 	 */
 	String body() default "";
+
+	/**
+	 * Java type of the request body, as an alternative to setting its JSON schema text with {@link #body()}: the JSON
+	 * schema is generated from the type when the route is configured, using the
+	 * <a href="https://victools.github.io/jsonschema-generator/">victools JSON schema generator</a> with its Jackson
+	 * module - so Jackson annotations such as {@code @JsonProperty(required = true)}, {@code @JsonPropertyDescription}
+	 * and {@code @JsonIgnore} are applied to the schema. If set, the tool has a required {@code body} argument with this
+	 * schema.
+	 * <p>
+	 * The victools libraries are optional dependencies of Irked: applications that use this must add the
+	 * {@code com.github.victools:jsonschema-generator} and {@code com.github.victools:jsonschema-module-jackson}
+	 * dependencies, otherwise the route configuration fails.
+	 * @return Java type of the request body, or {@code Void.class} for none
+	 */
+	Class<?> bodyType() default Void.class;
 
 	/**
 	 * Where a tool argument is sent in the HTTP request

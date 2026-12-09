@@ -98,14 +98,37 @@ class MCPToolDefinition {
 		}
 
 		JsonObject bodySchema = null;
-		if (!spec.body().isEmpty()) {
-			if (!BODY_METHODS.contains(method))
-				throw invalid(method + " requests don't have a body, but a body schema is set");
+		boolean hasBodyType = spec.bodyType() != Void.class;
+		if (!spec.body().isEmpty() && hasBodyType)
+			throw invalid("only one of body and bodyType can be set");
+		if ((!spec.body().isEmpty() || hasBodyType) && !BODY_METHODS.contains(method))
+			throw invalid(method + " requests don't have a body, but a body schema is set");
+		if (!spec.body().isEmpty())
 			try {
 				bodySchema = new JsonObject(spec.body());
 			} catch (DecodeException e) {
 				throw invalid("the body schema is not a valid JSON object: " + e.getMessage());
 			}
+		if (hasBodyType) {
+			if (!isSchemaGeneratorAvailable())
+				throw invalid("bodyType requires the victools JSON schema generator - add the com.github.victools:" +
+						"jsonschema-generator and com.github.victools:jsonschema-module-jackson dependencies");
+			try {
+				bodySchema = MCPSchemaGenerator.generate(spec.bodyType());
+			} catch (RuntimeException e) {
+				throw invalid("failed to generate a JSON schema for " + spec.bodyType().getName() + ": " + e.getMessage());
+			}
+		}
+		// the body schema is nested in the input schema, so move its definitions to the root and fix its references
+		JsonObject bodyDefs = null;
+		if (bodySchema != null) {
+			Object defs = bodySchema.remove("$defs");
+			if (defs != null && !(defs instanceof JsonObject))
+				throw invalid("the body schema's $defs is not an object");
+			bodyDefs = (JsonObject) defs;
+			bodySchema = (JsonObject) relocateRefs(bodySchema);
+			if (bodyDefs != null)
+				bodyDefs = (JsonObject) relocateRefs(bodyDefs);
 		}
 		hasBody = bodySchema != null || BODY_METHODS.contains(method);
 		bodyRequired = bodySchema != null;
@@ -132,6 +155,58 @@ class MCPToolDefinition {
 		inputSchema = new JsonObject().put("type", "object").put("properties", properties).put("additionalProperties", false);
 		if (!required.isEmpty())
 			inputSchema.put("required", required);
+		if (bodyDefs != null && !bodyDefs.isEmpty())
+			inputSchema.put("$defs", bodyDefs);
+	}
+
+	private static final String BODY_POINTER = "#/properties/" + BODY;
+
+	/**
+	 * Rewrite the local references of a body schema, so they are valid in the tool's input schema: references to the
+	 * body schema's root (or into it) point to the {@code body} property, while references to definitions stay as
+	 * they are, since the definitions are moved to the input schema's root
+	 * @param value part of the body schema
+	 * @return the value with rewritten references
+	 */
+	private static Object relocateRefs(Object value) {
+		if (value instanceof JsonArray) {
+			JsonArray out = new JsonArray();
+			for (Object v : (JsonArray) value)
+				out.add(relocateRefs(v));
+			return out;
+		}
+		if (!(value instanceof JsonObject))
+			return value;
+		JsonObject out = new JsonObject();
+		for (Map.Entry<String, Object> e : (JsonObject) value) {
+			Object v = e.getValue();
+			if ("$ref".equals(e.getKey()) && v instanceof String) {
+				String ref = (String) v;
+				if (ref.equals("#"))
+					v = BODY_POINTER;
+				else if (ref.startsWith("#/") && !ref.startsWith("#/$defs/"))
+					v = BODY_POINTER + ref.substring(1);
+			} else
+				v = relocateRefs(v);
+			out.put(e.getKey(), v);
+		}
+		return out;
+	}
+
+	/**
+	 * Check whether the optional victools JSON schema generator and its Jackson module are available. This must not
+	 * reference {@link MCPSchemaGenerator}, which can't be loaded without them.
+	 * @return whether JSON schemas can be generated for {@code @MCPTool(bodyType)}
+	 */
+	private static boolean isSchemaGeneratorAvailable() {
+		ClassLoader loader = MCPToolDefinition.class.getClassLoader();
+		try {
+			Class.forName("com.github.victools.jsonschema.generator.SchemaGenerator", false, loader);
+			Class.forName("com.github.victools.jsonschema.module.jackson.JacksonModule", false, loader);
+			return true;
+		} catch (ClassNotFoundException | LinkageError e) {
+			return false;
+		}
 	}
 
 	private InvalidRouteConfiguration invalid(String problem) {

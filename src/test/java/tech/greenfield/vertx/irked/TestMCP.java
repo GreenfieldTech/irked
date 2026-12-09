@@ -3,11 +3,16 @@ package tech.greenfield.vertx.irked;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
 import io.vertx.core.Future;
 import io.vertx.core.VerticleBase;
@@ -30,6 +35,24 @@ import tech.greenfield.vertx.irked.status.NotFound;
 import tech.greenfield.vertx.irked.status.Unauthorized;
 
 public class TestMCP extends TestBase {
+
+	public static class Address {
+		@JsonProperty(required = true)
+		public String city;
+		public String street;
+	}
+
+	public static class Person {
+		@JsonProperty(value = "full_name", required = true)
+		@JsonPropertyDescription("The person's full name")
+		public String name;
+		public Integer age;
+		public Address home;
+		public Address work;
+		public List<Person> friends;
+		@JsonIgnore
+		public String secret;
+	}
 
 	public class SubApi extends Controller {
 		@Get("/ping")
@@ -95,6 +118,13 @@ public class TestMCP extends TestBase {
 				body = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}")
 		public JsonObject createItem(Request r) {
 			return r.body().asJsonObject().put("created", true);
+		}
+
+		@Post("/people")
+		@MCPTool(name = "create_person", description = "Create a person", bodyType = Person.class)
+		public JsonObject createPerson(Request r) {
+			Person p = r.getBodyAs(Person.class);
+			return new JsonObject().put("name", p.name).put("city", p.home.city).put("friends", p.friends.size());
 		}
 
 		@Delete("/items/:id")
@@ -266,7 +296,7 @@ public class TestMCP extends TestBase {
 			Map<String, JsonObject> tools = toolsByName(res.bodyAsJsonObject().getJsonObject("result"));
 			assertThat(tools.keySet(), containsInAnyOrder("get_items_id", "create_item", "delete_items_id",
 					"get_secure_whoami", "get_text", "get_fail", "get_pass", "get_blocking_n", "create_note", "get_note", "get_slow",
-					"get_hang", "get_handled_boom", "sub_ping", "sub_ping_get_b_ping"));
+					"get_hang", "get_handled_boom", "create_person", "sub_ping", "sub_ping_get_b_ping"));
 
 			JsonObject get = tools.get("get_items_id");
 			assertThat(get.getString("description"), is("Get an item by ID"));
@@ -555,6 +585,41 @@ public class TestMCP extends TestBase {
 		}).onComplete(context.succeedingThenComplete());
 	}
 
+	@Test
+	public void testBodyTypeSchema(VertxTestContext context, Vertx vertx) {
+		modern(vertx, "tools/list", new JsonObject()).map(res -> {
+			JsonObject schema = toolsByName(res.bodyAsJsonObject().getJsonObject("result")).get("create_person")
+					.getJsonObject("inputSchema");
+			assertThat(list(schema.getJsonArray("required")), contains("body"));
+			JsonObject body = schema.getJsonObject("properties").getJsonObject("body");
+			assertThat(body.getString("type"), is("object"));
+			assertThat(body.containsKey("$defs"), is(false));
+			assertThat(body.containsKey("$schema"), is(false));
+			JsonObject props = body.getJsonObject("properties");
+			assertThat(props.fieldNames(), containsInAnyOrder("full_name", "age", "home", "work", "friends"));
+			assertThat(props.getJsonObject("full_name").getString("description"), is("The person's full name"));
+			assertThat(list(body.getJsonArray("required")), contains("full_name"));
+			assertThat(props.getJsonObject("age").getString("type"), is("integer"));
+			// shared definitions are moved to the input schema root, and self references point to the body property
+			assertThat(props.getJsonObject("home").getString("$ref"), is("#/$defs/Address"));
+			assertThat(list(schema.getJsonObject("$defs").getJsonObject("Address").getJsonArray("required")), contains("city"));
+			assertThat(props.getJsonObject("friends").getJsonObject("items").getString("$ref"), is("#/properties/body"));
+			return null;
+		}).onComplete(context.succeedingThenComplete());
+	}
+
+	@Test
+	public void testCallWithBodyType(VertxTestContext context, Vertx vertx) {
+		JsonObject person = new JsonObject().put("full_name", "Dana").put("home", new JsonObject().put("city", "Haifa"))
+				.put("friends", new JsonArray().add(new JsonObject().put("full_name", "Ari")));
+		callTool(vertx, "create_person", new JsonObject().put("body", person), Map.of()).map(result -> {
+			assertThat(result.getBoolean("isError"), is(false));
+			assertThat(result.getJsonObject("structuredContent"),
+					is(new JsonObject().put("name", "Dana").put("city", "Haifa").put("friends", 1)));
+			return null;
+		}).onComplete(context.succeedingThenComplete());
+	}
+
 	/* -- configuration -- */
 
 	public class WildcardTool extends Controller {
@@ -581,13 +646,27 @@ public class TestMCP extends TestBase {
 		WebHandler x = r -> r.send("x");
 	}
 
+	public class BodyAndBodyType extends Controller {
+		@Post("/x")
+		@MCPTool(description = "both", body = "{}", bodyType = Person.class)
+		WebHandler x = r -> r.send("x");
+	}
+
+	public class BodyTypeOnGet extends Controller {
+		@Get("/x")
+		@MCPTool(description = "get with body", bodyType = Person.class)
+		WebHandler x = r -> r.send("x");
+	}
+
 	@Test
 	public void testInvalidConfigurations(Vertx vertx) {
 		Map<Controller, String> problems = Map.of(
 				new WildcardTool(), "with a path that is not a wildcard",
 				new ToolWithoutRoute(), "requires a @Get, @Post",
 				new BadPathParam(), "'other' is not a path parameter",
-				new BadBodySchema(), "not a valid JSON object");
+				new BadBodySchema(), "not a valid JSON object",
+				new BodyAndBodyType(), "only one of body and bodyType",
+				new BodyTypeOnGet(), "GET requests don't have a body");
 		problems.forEach((ctr, problem) -> {
 			try {
 				new Router(vertx).configure(ctr);
@@ -604,7 +683,7 @@ public class TestMCP extends TestBase {
 		assertThat(router.getMCPPath(), is(nullValue()));
 		Api api = new Api();
 		router.setMCPPath("/mcp").configure(api);
-		assertThat(router.getMCPService().getTools().size(), is(15));
+		assertThat(router.getMCPService().getTools().size(), is(16));
 		router.remove(api);
 		// like their routes, the tools of sub-controllers are not removed with the parent controller
 		assertThat(router.getMCPService().getTools().stream().map(t -> t.getString("name")).collect(Collectors.toList()),
