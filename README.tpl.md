@@ -840,9 +840,50 @@ annotation with a non-wildcard path) becomes a tool:
 **Arguments**: every path parameter is a required argument - typed according to the method handler's parameter
   type, when there is one. `params` describes path parameters (with `In.PATH`), query string parameters (with `In.QUERY`, the default)
   and header (`In.HEADER`) arguments. `POST`, `PUT` and `PATCH` routes also take a `body` argument that is sent as the JSON
-  request body; use `body` to set its JSON schema (otherwise it is an optional JSON object).
+  request body; use `body` to set its JSON schema, or `bodyType` to generate the schema from a Java type (otherwise it
+  is an optional JSON object).
 
 **Note**: GET tools are marked as read only, and PUT and DELETE tools as destructive and idempotent.
+
+#### Body schemas from Java types
+
+Instead of writing the body's JSON schema by hand, set `bodyType` to the Java type that the handler reads the body
+into, and Irked generates the schema when the route is configured, using the
+[victools JSON schema generator](https://victools.github.io/jsonschema-generator/) with its Jackson module - so
+Jackson annotations such as `@JsonProperty(required = true)`, `@JsonPropertyDescription` and `@JsonIgnore` shape the
+schema just as they shape the JSON decoding:
+
+```java
+public class NewUser {
+	@JsonProperty(required = true)
+	@JsonPropertyDescription("The user's display name")
+	public String name;
+	public String email;
+}
+
+@Post("/users")
+@MCPTool(name = "create_user", description = "Create a new user", bodyType = NewUser.class)
+Future<JsonObject> createUser(Request r) {
+	return users.create(r.getBodyAs(NewUser.class));
+}
+```
+
+The schema generator is an optional dependency of Irked, so applications that use `bodyType` need to add it:
+
+```xml
+<dependency>
+    <groupId>com.github.victools</groupId>
+    <artifactId>jsonschema-generator</artifactId>
+    <version>4.38.0</version>
+</dependency>
+<dependency>
+    <groupId>com.github.victools</groupId>
+    <artifactId>jsonschema-module-jackson</artifactId>
+    <version>4.38.0</version>
+</dependency>
+```
+
+Version 4.x of the generator is for Jackson 2 (`com.fasterxml.jackson`) annotations, which Irked uses.
 
 A tool call is dispatched to the router as an in-memory HTTP request - it does not go through the network or the HTTP
 server. The request has the method, URI and body described by the tool arguments, the MCP request's headers (such as
