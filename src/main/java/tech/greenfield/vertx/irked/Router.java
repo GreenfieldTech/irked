@@ -16,6 +16,7 @@ import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.ext.web.AllowForwardHeaders;
+import io.vertx.ext.web.MatchingEngine;
 import io.vertx.ext.web.Route;
 import io.vertx.ext.web.RoutingContext;
 import tech.greenfield.vertx.irked.annotations.*;
@@ -387,6 +388,11 @@ public class Router implements io.vertx.ext.web.Router {
 	@Override
 	public Route queryWithRegex(String regex) {
 		return router.queryWithRegex(regex);
+	}
+
+	@Override
+	public io.vertx.ext.web.Router pathMatching(MatchingEngine engine) {
+		return router.pathMatching(engine);
 	}
 
 }
